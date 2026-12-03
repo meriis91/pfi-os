@@ -1,6 +1,6 @@
 // PFI OS — guarda la app en el iPhone para que abra al instante y sin internet.
 // Al cambiar la app, sube el número de VERSION para que el iPhone baje la nueva.
-var VERSION = 'pfi-v1.5.0b';
+var VERSION = 'pfi-v1.6.0';
 var ARCHIVOS = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-512.png'];
 
 self.addEventListener('install', function (e) {
