@@ -53,7 +53,7 @@ html,body{margin:0;background:#0B1020;color:#E2E8F0;font-family:-apple-system,Bl
 <script>
 // ================== CONFIGURACIÓN ==================
 var API = 'https://script.google.com/macros/s/AKfycbyu4Fttxa5wpMcCn6Z0EzMz4QqKNwo5NYQ159TMxmwRR7HAajtZqel2rvYeKPRL8j9J/exec';
-var VERSION = 'v1.6.0';
+var VERSION = 'v1.6.1';
 // ===================================================
 
 /* ---------------------------------------------------------------------------
@@ -85,6 +85,44 @@ function PFI_SHIM(CFG) {
     location.replace(location.pathname);
   }
   function guardarCola(){ LSset('pfi_cola2', cola); pill(); }
+
+  // ---------- Ajuste inmediato de saldos en pantalla (v1.6.1) ----------
+  // Lo capturado se ve al momento en Patrimonio y Mis saldos; cuando Google
+  // contesta, su dato real reemplaza al estimado.
+  var dinero = function(t){ return Number(String(t).replace(/[^0-9.\-]/g, '')) || 0; };
+  var fmtM = function(n){ return '$' + Number(n).toLocaleString('en-US', {maximumFractionDigits: 2}); };
+  function ajustar(cta, m) {
+    var c = document.getElementById('cSaldos'); if (!c || !cta || !m) return 0;
+    var filas = c.querySelectorAll('.row');
+    for (var i = 0; i < filas.length; i++) {
+      var n = filas[i].querySelector('span'), b = filas[i].querySelector('b');
+      if (n && b && n.textContent.trim().toLowerCase() === String(cta).trim().toLowerCase()) {
+        var v = Math.round((dinero(b.textContent) + m) * 100) / 100;
+        b.textContent = fmtM(v); b.className = v >= 0 ? 'v' : 'r';
+        return m;
+      }
+    }
+    return 0;
+  }
+  function aplicarMov(m) {
+    var imp = Number(m.importe != null ? m.importe : m.monto) || 0, d = 0;
+    if (m.tipo === 'Gasto') d = ajustar(m.cuentaOrigen || 'Santander', -imp);
+    else if (m.tipo === 'Ingreso') d = ajustar(m.cuentaDestino, imp);
+    else { ajustar(m.cuentaOrigen, -imp); ajustar(m.cuentaDestino, imp); }
+    var p = document.getElementById('pPatri');
+    if (d && p) p.textContent = fmtM(Math.round((dinero(p.textContent) + d) * 100) / 100);
+  }
+  function aplicarItem(x) {
+    try {
+      if (x.fn === 'guardarMovimiento') aplicarMov(x.args[0] || {});
+      else if (x.fn === 'guardarSemanaTipica') (x.args[0] || []).forEach(function(it){
+        var t = it.tipo || 'Gasto';
+        aplicarMov({tipo: t, monto: it.monto, cuentaOrigen: t === 'Ingreso' ? '' : (it.cuentaOrigen || 'Santander'), cuentaDestino: it.cuentaDestino || ''});
+      });
+    } catch (e) { console.error(e); }
+  }
+  // Lo que sigue pendiente de subir no viene en los saldos de Google: se vuelve a sumar
+  function reaplicarCola(){ cola.forEach(aplicarItem); }
   function quitar(cid){ cola = cola.filter(function(x){ return x.cid !== cid; }); guardarCola(); }
 
   // ---------- Etiqueta de estado (solo aparece cuando hay algo que decir) ----------
@@ -106,6 +144,7 @@ function PFI_SHIM(CFG) {
     if (ENCOLABLES[fn]) {
       var item = {cid: uid(), fn: fn, args: args};
       cola.push(item); guardarCola();
+      aplicarItem(item);                    // se ve al instante
       if (!navigator.onLine) { setTimeout(function(){ bien(MSG_OFF); }, 0); return; }
       subiendo = true; pill();
       post({a: 'lote', lista: [item]}, 90000).then(function(r){
@@ -120,6 +159,9 @@ function PFI_SHIM(CFG) {
       if (fn === 'refrescarPanel') setTimeout(function(){ bien(null); }, 0);
       else setTimeout(function(){ mal('Sin conexión: esto necesita internet'); }, 0);
       return;
+    }
+    if (fn === 'refrescarPanel') {          // después de pintar lo de Google, sumar lo pendiente
+      var bien0 = bien; bien = function(r){ bien0(r); if (r) reaplicarCola(); };
     }
     post({a: 'run', fn: fn, args: args}).then(function(r){
       if (r.ok) bien(r.r); else mal(r.error);
@@ -138,9 +180,11 @@ function PFI_SHIM(CFG) {
   window.google = {script: {run: new Proxy({}, {get: function(_, n){ return corredor()[n]; }}), host: {close: function(){}}}};
 
   // ---------- Subir lo pendiente ----------
-  function refrescarEnPantalla() {
+  function refrescarEnPantalla(avisar) {
     // Lo mismo que hace la app después de guardar: patrimonio, saldos, pagos y movimientos
-    google.script.run.withSuccessHandler(function(d){
+    if (avisar) { estado = 'Actualizando saldos…'; pill(); }
+    google.script.run.withFailureHandler(function(){ if (avisar) { estado = ''; pill(); } }).withSuccessHandler(function(d){
+      if (avisar) { estado = ''; if (d) aviso('✓ Al día', 1500); else pill(); }
       if (!d) return;
       var p = document.getElementById('pPatri'); if (p) p.textContent = d.patrimonio;
       var s = document.getElementById('cSaldos'); if (s) s.innerHTML = d.saldos;
@@ -200,7 +244,9 @@ function PFI_SHIM(CFG) {
     var p = document.createElement('div'); p.id = 'pfiPill'; document.body.appendChild(p);
     ['pointerdown', 'keydown'].forEach(function(ev){ document.addEventListener(ev, function(){ tocado = true; }, {once: true, capture: true}); });
     pill();
+    reaplicarCola();                                   // lo capturado sin señal se ve en los saldos
     if (cola.length) subirCola();
+    else if (CFG.refrescar && navigator.onLine) refrescarEnPantalla(true);   // saldos al día sin salir y entrar
     if (CFG.refrescar) bajarApp(true);
   });
 }
