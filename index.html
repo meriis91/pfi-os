@@ -53,7 +53,7 @@ html,body{margin:0;background:#0B1020;color:#E2E8F0;font-family:-apple-system,Bl
 <script>
 // ================== CONFIGURACIÓN ==================
 var API = 'https://script.google.com/macros/s/AKfycbyu4Fttxa5wpMcCn6Z0EzMz4QqKNwo5NYQ159TMxmwRR7HAajtZqel2rvYeKPRL8j9J/exec';
-var VERSION = 'v1.6.1';
+var VERSION = 'v1.6.2';
 // ===================================================
 
 /* ---------------------------------------------------------------------------
@@ -68,6 +68,30 @@ function PFI_SHIM(CFG) {
   var LSset = function(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} };
   var uid = function(){ return crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2); };
   var ENCOLABLES = {guardarMovimiento: 1, guardarSemanaTipica: 1};
+  // Lo que cambia datos: al terminar, se baja la app al día para la próxima vez que abras (v1.6.2)
+  var CAMBIAN = {guardarAsignadoRegalo: 1, registrarPagoBolsa: 1, guardarMontoBolsa: 1, actualizarMovimiento: 1,
+    borrarMovimiento: 1, registrarCuadre: 1, guardarPlan: 1, guardarIngresoAnual: 1};
+  var tBajar = null;
+  function bajarLuego(){ clearTimeout(tBajar); tBajar = setTimeout(function(){ bajarApp(false); }, 2500); }
+
+  // ---------- Asignado de Regalos: se recuerda en el iPhone hasta que Google lo confirma ----------
+  function asigLocal(){ return LSget('pfi_asig', {}); }
+  function ponerAsigLocal(t, p, m){ var a = asigLocal(); a[t + '|' + p] = {m: Number(m) || 0, ts: Date.now()}; LSset('pfi_asig', a); }
+  function limpiarAsigLocal(desde){ var a = asigLocal(); Object.keys(a).forEach(function(k){ if (a[k].ts < desde) delete a[k]; }); LSset('pfi_asig', a); }
+  function aplicarAsigLocal(){
+    var a = asigLocal(), tocados = {};
+    Object.keys(a).forEach(function(k){
+      var i = k.lastIndexOf('|'), t = k.slice(0, i), p = k.slice(i + 1);
+      document.querySelectorAll('.rgA').forEach(function(el){
+        if (el.getAttribute('data-t') !== t || el.getAttribute('data-p') !== p || el.querySelector('input')) return;
+        var m = a[k].m;
+        el.setAttribute('data-v', m);
+        el.textContent = m ? (typeof window.rgF === 'function' ? window.rgF(m) : '$' + m) : '+ poner';
+        tocados[el.getAttribute('data-e')] = 1;
+      });
+    });
+    if (typeof window.rgCalc === 'function') Object.keys(tocados).forEach(function(e){ try { window.rgCalc(e); } catch(x){} });
+  }
   var MSG_OFF = '📴 Guardado en el iPhone · se sube al volver la señal';
   var cola = LSget('pfi_cola2', []);
   var subiendo = false, estado = '', tocado = false;
@@ -163,6 +187,8 @@ function PFI_SHIM(CFG) {
     if (fn === 'refrescarPanel') {          // después de pintar lo de Google, sumar lo pendiente
       var bien0 = bien; bien = function(r){ bien0(r); if (r) reaplicarCola(); };
     }
+    if (fn === 'guardarAsignadoRegalo') ponerAsigLocal(args[0], args[1], args[2]);
+    if (CAMBIAN[fn]) { var bien1 = bien; bien = function(r){ bien1(r); bajarLuego(); }; }
     post({a: 'run', fn: fn, args: args}).then(function(r){
       if (r.ok) bien(r.r); else mal(r.error);
     }).catch(function(e){ if (fn === 'refrescarPanel') bien(null); else mal('Sin conexión: ' + e.message); });
@@ -215,9 +241,11 @@ function PFI_SHIM(CFG) {
   // ---------- Bajar la app con datos nuevos ----------
   function bajarApp(pintarSiPuedo) {
     if (!navigator.onLine) return;
+    var pedido = Date.now();
     post({a: 'html'}, 90000).then(function(r){
       if (!r.ok || !r.html) return;
       LSset('pfi_html', r.html); LSset('pfi_hora', r.hora || '');
+      limpiarAsigLocal(pedido);
       // Solo se repinta si no has empezado a usarla (para no borrarte lo que escribes)
       if (pintarSiPuedo && !tocado && !cola.length) window.PFI_PINTAR(r.html, false);
     }).catch(function(){});
@@ -244,6 +272,7 @@ function PFI_SHIM(CFG) {
     var p = document.createElement('div'); p.id = 'pfiPill'; document.body.appendChild(p);
     ['pointerdown', 'keydown'].forEach(function(ev){ document.addEventListener(ev, function(){ tocado = true; }, {once: true, capture: true}); });
     pill();
+    aplicarAsigLocal();
     reaplicarCola();                                   // lo capturado sin señal se ve en los saldos
     if (cola.length) subirCola();
     else if (CFG.refrescar && navigator.onLine) refrescarEnPantalla(true);   // saldos al día sin salir y entrar
